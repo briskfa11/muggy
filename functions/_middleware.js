@@ -58,9 +58,20 @@ function probePage(base, target) {
   html, body { height: 100%; margin: 0; background: #f6f8fa; }
   @media (prefers-color-scheme: dark) { html, body { background: #0d1117; } }
   iframe { display: block; width: 100%; height: 100%; border: 0; }
+  #ask { display: none; max-width: 520px; margin: 18vh auto 0; padding: 20px 24px; border: 1px solid #d0d7de;
+         border-radius: 10px; color: #2f363d; font: 14px/1.7 "Noto Sans KR", system-ui, sans-serif; }
+  @media (prefers-color-scheme: dark) { #ask { border-color: #4a525c; color: #e0e5ea; } }
+  #ask b { font-size: 16px; }
+  #ask button { margin-top: 10px; padding: 6px 14px; border: 1px solid currentColor; border-radius: 6px;
+                background: none; color: inherit; font: inherit; cursor: pointer; }
 </style>
 </head>
 <body>
+<div id="ask">
+  <b>로컬 네트워크 접근을 허용해 주세요</b><br>
+  주소창 옆에 Chrome 이 묻는 「로컬 네트워크의 기기에 접근」을 <b>허용</b>하면 이 주소 그대로 사내 화면이 열립니다.<br>
+  <button type="button" id="skip">허용하지 않고 바로 이동</button>
+</div>
 <script>
 (function () {
   var base = ${js(base)}, target = ${js(target)};
@@ -69,16 +80,38 @@ function probePage(base, target) {
     if (done) return;
     done = true;
     if (!ok) { location.replace(target); return; }
+    document.getElementById('ask').remove();
     var f = document.createElement('iframe');
     f.src = target;
-    f.allow = 'clipboard-read; clipboard-write; fullscreen';
+    f.allow = 'clipboard-read; clipboard-write; fullscreen; local-network-access';
     document.body.appendChild(f);
   }
-  var img = new Image();
-  img.onload = function () { go(true); };
-  img.onerror = function () { go(false); };
-  setTimeout(function () { go(false); }, ${PROBE_TIMEOUT_MS});
-  img.src = base + ${js(PROBE_PATH)} + '?probe=' + Date.now();
+  // 사내 서버의 작은 그림을 https 로 읽어 본다. 인증서가 신뢰되지 않으면 바로 실패한다.
+  function probe(timeout) {
+    var img = new Image();
+    img.onload = function () { go(true); };
+    img.onerror = function () { go(false); };
+    if (timeout) setTimeout(function () { go(false); }, timeout);
+    img.src = base + ${js(PROBE_PATH)} + '?probe=' + Date.now();
+  }
+  document.getElementById('skip').onclick = function () { go(false); };
+
+  // Chrome 은 공개 사이트가 사설 IP 를 부르면 「로컬 네트워크 접근」 권한을 묻는다(묻는 동안 요청이 멈춘다).
+  // 아직 묻지 않았으면(prompt) 시간 제한 없이 답을 기다리고, 거부(denied)면 바로 이동한다.
+  function withPermission(name) {
+    return navigator.permissions.query({ name: name });
+  }
+  if (!navigator.permissions || !navigator.permissions.query) { probe(${PROBE_TIMEOUT_MS}); return; }
+  withPermission('local-network-access')
+    .catch(function () { return withPermission('local-network'); })
+    .then(function (st) {
+      if (st.state === 'denied') { go(false); return; }
+      if (st.state === 'granted') { probe(${PROBE_TIMEOUT_MS}); return; }
+      document.getElementById('ask').style.display = 'block';
+      st.onchange = function () { if (st.state === 'denied') go(false); };
+      probe(0);
+    })
+    .catch(function () { probe(${PROBE_TIMEOUT_MS}); });
 })();
 </script>
 </body>

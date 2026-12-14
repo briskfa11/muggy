@@ -23,7 +23,7 @@ export async function onRequest({ request, env, next }) {
     const base = env.INTERNAL_URL.replace(/\/+$/, '');
     const url = new URL(request.url);
     const target = base + url.pathname + url.search;
-    return new Response(probePage(base, target), {
+    return new Response(probePage(base, target, pageName(url.pathname)), {
       status: 200,
       headers: {
         'Content-Type': 'text/html; charset=utf-8',
@@ -46,31 +46,54 @@ function js(v) {
   return JSON.stringify(v).replace(/</g, '\\u003c');
 }
 
-function probePage(base, target) {
+// 처음 탭 제목: 경로의 파일 이름(확장자 뺌). 안쪽 문서가 읽히면 theme.js 가 알려 주는 문서 제목으로 바뀐다.
+function pageName(pathname) {
+  let last = pathname.split('/').filter(Boolean).pop() || '';
+  try { last = decodeURIComponent(last); } catch (e) { /* 그대로 */ }
+  last = last.replace(/\.html?$/i, '');
+  return last || 'muggy';
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// 색: 아이디스 파랑(#185FA5, 다크 #4a90d9) — 사내 문서(dump_security_notice 머리글)와 같은 색
+function probePage(base, target, name) {
   return `<!DOCTYPE html>
 <html lang="ko">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>muggy</title>
+<title>${esc(name)}</title>
 <style>
-  html, body { height: 100%; margin: 0; background: #f6f8fa; }
-  @media (prefers-color-scheme: dark) { html, body { background: #0d1117; } }
+  :root { --brand: #185FA5; --brand-d: #0C447C; --brand-l: #E6F1FB; --bg: #f6f8fa; --ink: #222; --sub: #555; --line: #cfd6de; --card: #fff; }
+  @media (prefers-color-scheme: dark) {
+    :root { --brand: #4a90d9; --brand-d: #79b3ec; --brand-l: #152536; --bg: #0d1117; --ink: #e6edf3; --sub: #9aa4ae; --line: #30363d; --card: #161b22; }
+  }
+  html, body { height: 100%; margin: 0; background: var(--bg); }
   iframe { display: block; width: 100%; height: 100%; border: 0; }
-  #ask { display: none; max-width: 520px; margin: 18vh auto 0; padding: 20px 24px; border: 1px solid #d0d7de;
-         border-radius: 10px; color: #2f363d; font: 14px/1.7 "Noto Sans KR", system-ui, sans-serif; }
-  @media (prefers-color-scheme: dark) { #ask { border-color: #4a525c; color: #e0e5ea; } }
-  #ask b { font-size: 16px; }
-  #ask button { margin-top: 10px; padding: 6px 14px; border: 1px solid currentColor; border-radius: 6px;
-                background: none; color: inherit; font: inherit; cursor: pointer; }
+  #ask { display: none; max-width: 520px; margin: 18vh auto 0; padding: 0 0 20px; border: 1px solid var(--line); border-top: 4px solid var(--brand);
+         border-radius: 8px; background: var(--card); color: var(--ink); font: 14px/1.7 "Noto Sans KR", system-ui, sans-serif; overflow: hidden; }
+  #ask .logo { padding: 12px 24px; background: var(--brand-l); color: var(--brand); font-weight: 800; letter-spacing: 3px; font-size: 18px; }
+  #ask .logo small { margin-left: 8px; letter-spacing: 0; font-size: 12px; font-weight: 500; color: var(--sub); }
+  #ask .body { padding: 16px 24px 0; }
+  #ask h1 { margin: 0 0 6px; font-size: 16px; color: var(--brand-d); }
+  #ask b { color: var(--brand-d); }
+  #ask button { margin-top: 14px; padding: 6px 16px; border: 1px solid var(--brand); border-radius: 6px;
+                background: var(--brand); color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
+  #ask button:hover { background: var(--brand-d); border-color: var(--brand-d); }
 </style>
 </head>
 <body>
 <div id="ask">
-  <b>로컬 네트워크 접근을 허용해 주세요</b><br>
-  주소창 옆에 Chrome 이 묻는 「로컬 네트워크의 기기에 접근」을 <b>허용</b>하면 이 주소 그대로 사내 화면이 열립니다.<br>
-  <button type="button" id="skip">허용하지 않고 바로 이동</button>
+  <div class="logo">IDIS<small>사내 화면 연결</small></div>
+  <div class="body">
+    <h1>로컬 네트워크 접근을 허용해 주세요</h1>
+    주소창 옆에 Chrome 이 묻는 「로컬 네트워크의 기기에 접근」을 <b>허용</b>하면 이 주소 그대로 사내 화면이 열립니다.<br>
+    <button type="button" id="skip">허용하지 않고 바로 이동</button>
+  </div>
 </div>
 <script>
 (function () {
@@ -85,6 +108,11 @@ function probePage(base, target) {
     f.src = target;
     f.allow = 'clipboard-read; clipboard-write; fullscreen; local-network-access';
     document.body.appendChild(f);
+    // 안쪽 문서(theme.js)가 알려 주는 제목을 탭 제목으로 쓴다.
+    window.addEventListener('message', function (e) {
+      var d = e.data || {};
+      if (e.source === f.contentWindow && typeof d.pageTitle === 'string' && d.pageTitle) document.title = d.pageTitle;
+    });
   }
   // 사내 서버의 작은 그림을 https 로 읽어 본다. 인증서가 신뢰되지 않으면 바로 실패한다.
   function probe(timeout) {
